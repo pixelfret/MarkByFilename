@@ -21,6 +21,9 @@ HOW MATCHING WORKS
 - Case, folder and extension are ignored: "IMG_1234.jpg" finds "IMG_1234.CR2".
 - Optional loose matching drops endings like -Edit, -2, (1), - kopie
   when there is no exact match. Those hits are listed separately in the report.
+- Optional partial matching: if still nothing is found, file names that
+  CONTAIN the text are found ("R6__3813" finds "2019 R6__3813.CR3", but not
+  "R6__38130"). Min. 4 characters; more than 50 hits = skipped as too vague.
 - Virtual copies are skipped.
 - If one name matches several photos (e.g. IMG_0001 from two cameras/years),
   they are listed in the report and put in the collection

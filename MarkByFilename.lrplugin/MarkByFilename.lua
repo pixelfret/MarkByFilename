@@ -22,6 +22,11 @@ local prefs = LrPrefs.prefsForPlugin()
 
 local REVIEW_COLLECTION = "Mark by filename - check multiple matches"
 
+-- Partial matching: search text must be at least this long, and one search
+-- text may hit at most this many photos (otherwise it is skipped as too vague)
+local MIN_PARTIAL = 4
+local MAX_PARTIAL = 50
+
 -- Files in an export folder that are not photos
 local SKIP_EXT = { xmp = true, ini = true, db = true, txt = true, thm = true,
                    lrv = true, aae = true, pp3 = true, dop = true, ["ds_store"] = true }
@@ -70,6 +75,42 @@ local function looseKey(key)
 	return stripWords(key)
 end
 
+-- Find all photos whose (lower-case, extension-less) file name contains `needle`.
+-- Returns: list of photos, or nil; second value true if there were too many hits.
+-- True if `needle` occurs in `k` without a number being cut in half:
+-- "r6__3813" is in "2019 r6__3813" but NOT in "r6__38130".
+local function containsWhole(k, needle)
+	local startsDigit = needle:sub(1, 1):match("%d") ~= nil
+	local endsDigit = needle:sub(-1):match("%d") ~= nil
+	local init = 1
+	while true do
+		local s, e = k:find(needle, init, true)
+		if not s then return false end
+		local before = s > 1 and k:sub(s - 1, s - 1) or ""
+		local after = k:sub(e + 1, e + 1)
+		if not (startsDigit and before:match("%d")) and not (endsDigit and after:match("%d")) then
+			return true
+		end
+		init = s + 1
+	end
+end
+
+local function partialFind(index, allKeys, needle)
+	if #needle < MIN_PARTIAL then return nil, false end
+	local result, n = {}, 0
+	for _, k in ipairs(allKeys) do
+		if containsWhole(k, needle) then
+			for _, ph in ipairs(index[k]) do
+				n = n + 1
+				if n > MAX_PARTIAL then return nil, true end
+				result[n] = ph
+			end
+		end
+	end
+	if n == 0 then return nil, false end
+	return result, false
+end
+
 local function normPath(p)
 	p = p:gsub("\\", "/"):lower()
 	p = p:gsub("/+$", "")
@@ -91,6 +132,7 @@ local function defaultsInto(p)
 	p.recursive      = pref('recursive', true)
 	p.excludeFolder  = pref('excludeFolder', true)
 	p.loose          = pref('loose', true)
+	p.partial        = pref('partial', true)
 	p.doRating       = pref('doRating', true)
 	p.rating         = pref('rating', 3)
 	p.onlyRaise      = pref('onlyRaise', true)
@@ -105,7 +147,7 @@ local function defaultsInto(p)
 	p.dryRun         = pref('dryRun', true)
 end
 
-local SAVED_KEYS = { 'useFolder', 'folder', 'recursive', 'excludeFolder', 'loose',
+local SAVED_KEYS = { 'useFolder', 'folder', 'recursive', 'excludeFolder', 'loose', 'partial',
 	'doRating', 'rating', 'onlyRaise', 'doColor', 'color', 'doPick',
 	'doKeyword', 'keyword', 'doCollection', 'collectionName', 'ambiguous', 'dryRun' }
 
@@ -156,6 +198,13 @@ local function showDialog(context)
 			f:checkbox {
 				title = "If no exact match: also try without endings like -Edit, -2, (1), - copy",
 				value = bind 'loose',
+			},
+			f:checkbox {
+				title = "If still no match: find file names that CONTAIN the text (e.g. R6__3813 finds \"2019 R6__3813.CR3\")",
+				value = bind 'partial',
+			},
+			f:static_text {
+				title = "     (text must be at least " .. MIN_PARTIAL .. " characters; more than " .. MAX_PARTIAL .. " hits = skipped as too vague)",
 			},
 		},
 
@@ -340,32 +389,61 @@ local function run(context)
 	progress:setCaption("Matching file names...")
 	local targets, targetSet = {}, {}
 	local review, reviewSet = {}, {}
-	local notFound, multi, looseHits = {}, {}, {}
+	local notFound, multi, looseHits, partialHits, tooMany = {}, {}, {}, {}, {}
 	local exactCount = 0
+
+	-- all catalog file names, for partial matching
+	local allKeys = {}
+	if s.partial then
+		for k in pairs(index) do allKeys[#allKeys + 1] = k end
+	end
 
 	local function addTarget(photo)
 		if not targetSet[photo] then targetSet[photo] = true; targets[#targets + 1] = photo end
 	end
 
-	for _, inp in ipairs(inputs) do
+	for i, inp in ipairs(inputs) do
+		local how = "exact"
 		local found = index[inp.key]
-		local viaLoose = false
+		local vague = false
+
 		if not found and s.loose and inp.loose ~= inp.key and inp.loose ~= "" then
 			found = index[inp.loose]
-			viaLoose = found ~= nil
+			if found then how = "loose" end
+		end
+
+		if not found and s.partial then
+			found, vague = partialFind(index, allKeys, inp.key)
+			if not found and not vague and s.loose and inp.loose ~= inp.key and inp.loose ~= "" then
+				found, vague = partialFind(index, allKeys, inp.loose)
+			end
+			if found then how = "partial" end
+		end
+
+		if i % 20 == 0 then
+			if progress:isCanceled() then return end
+			LrTasks.yield()
 		end
 
 		if not found then
-			notFound[#notFound + 1] = inp.name
+			if vague then
+				tooMany[#tooMany + 1] = inp.name
+			else
+				notFound[#notFound + 1] = inp.name
+			end
 		elseif #found == 1 then
 			addTarget(found[1])
-			if viaLoose then
-				looseHits[#looseHits + 1] = inp.name .. "  ->  " .. meta[found[1]].path
+			local line = inp.name .. "  ->  " .. meta[found[1]].path
+			if how == "loose" then
+				looseHits[#looseHits + 1] = line
+			elseif how == "partial" then
+				partialHits[#partialHits + 1] = line
 			else
 				exactCount = exactCount + 1
 			end
 		else
-			local lines = { inp.name .. "  (" .. #found .. " matches)" }
+			local label = (how == "exact") and "" or (", " .. how .. " match")
+			local lines = { inp.name .. "  (" .. #found .. " matches" .. label .. ")" }
 			for _, ph in ipairs(found) do
 				lines[#lines + 1] = "      " .. meta[ph].path
 				if not reviewSet[ph] then reviewSet[ph] = true; review[#review + 1] = ph end
@@ -421,7 +499,9 @@ local function run(context)
 	r[#r + 1] = "File names checked:            " .. #inputs
 	r[#r + 1] = "Found exactly:                 " .. exactCount
 	r[#r + 1] = "Found via loose matching:      " .. #looseHits
+	r[#r + 1] = "Found via partial match:       " .. #partialHits
 	r[#r + 1] = "Names with several matches:    " .. #multi
+	r[#r + 1] = "Too vague (>" .. MAX_PARTIAL .. " partial hits):   " .. #tooMany
 	r[#r + 1] = "Not found:                     " .. #notFound
 	r[#r + 1] = (s.dryRun and "Photos that would be marked:   " or "Photos marked:                 ") .. #targets
 	if raisedSkipped > 0 then
@@ -439,6 +519,15 @@ local function run(context)
 	if #looseHits > 0 then
 		r[#r + 1] = ""; r[#r + 1] = "=== FOUND VIA LOOSE MATCHING (please check) ==="
 		for _, n in ipairs(looseHits) do r[#r + 1] = n end
+	end
+	if #partialHits > 0 then
+		r[#r + 1] = ""; r[#r + 1] = "=== FOUND VIA PARTIAL MATCH (please check) ==="
+		for _, n in ipairs(partialHits) do r[#r + 1] = n end
+	end
+	if #tooMany > 0 then
+		r[#r + 1] = ""
+		r[#r + 1] = "=== TOO VAGUE - more than " .. MAX_PARTIAL .. " partial matches, skipped (make the text longer) ==="
+		for _, n in ipairs(tooMany) do r[#r + 1] = n end
 	end
 	local text = table.concat(r, "\n")
 	local reportFile = writeReport(text)

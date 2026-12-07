@@ -22,6 +22,7 @@ It's useful when old selections (for example from ACDSee) only survive as export
 
 - It ignores the folder, the extension and upper/lower case: `IMG_1234.jpg` finds `IMG_1234.CR2`.
 - Optional loose matching: if there's no exact match, it also tries without endings like `-Edit`, `-2`, `(1)` or `- kopie`. These matches are listed separately in the report.
+- Optional partial matching: if there's still no match, it finds file names that *contain* the text. `R6__3813` finds `2019-05-03 R6__3813.CR3` and `R6__3813-Edit.tif`, but not `R6__38130.CR3`, because numbers are never cut in half. The text must be at least 4 characters. If more than 50 photos match, the name is skipped as too vague. These matches are listed separately in the report.
 - It skips virtual copies.
 - If a name matches several photos, they're listed in the report and added to the collection *Mark by filename - check multiple matches*.
 - It can skip catalog photos that are inside the export folder itself.

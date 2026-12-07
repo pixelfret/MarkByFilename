@@ -127,8 +127,11 @@ local function defaultsInto(p)
 		return prefs[name]
 	end
 	p.names          = ""
-	p.useFolder      = pref('useFolder', true)
-	p.folder         = pref('folder', "")
+	-- (new setting names, so an old "use folder" choice doesn't carry over)
+	p.useFolder      = pref('useExportFolder', false)
+	p.folder         = pref('exportFolder', "")
+	p.useScope       = pref('useScope', false)
+	p.scopeFolder    = pref('scopeFolder', prefs.folder or "")
 	p.recursive      = pref('recursive', true)
 	p.excludeFolder  = pref('excludeFolder', true)
 	p.loose          = pref('loose', true)
@@ -147,9 +150,22 @@ local function defaultsInto(p)
 	p.dryRun         = pref('dryRun', true)
 end
 
-local SAVED_KEYS = { 'useFolder', 'folder', 'recursive', 'excludeFolder', 'loose', 'partial',
-	'doRating', 'rating', 'onlyRaise', 'doColor', 'color', 'doPick',
+local SAVED_KEYS = { 'useFolder', 'folder', 'useScope', 'scopeFolder', 'recursive', 'excludeFolder',
+	'loose', 'partial', 'doRating', 'rating', 'onlyRaise', 'doColor', 'color', 'doPick',
 	'doKeyword', 'keyword', 'doCollection', 'collectionName', 'ambiguous', 'dryRun' }
+
+-- dialog field name -> name under which it is remembered
+local PREF_NAME = { useFolder = 'useExportFolder', folder = 'exportFolder' }
+
+local function chooseFolder(title)
+	local r = LrDialogs.runOpenPanel {
+		title = title,
+		canChooseFiles = false,
+		canChooseDirectories = true,
+		allowsMultipleSelection = false,
+	}
+	return r and r[1]
+end
 
 local function showDialog(context)
 	local f = LrView.osFactory()
@@ -163,38 +179,64 @@ local function showDialog(context)
 		fill_horizontal = 1,
 
 		f:group_box {
-			title = "1. Which photos?",
+			title = "1. What to look for?",
 			fill_horizontal = 1,
 			f:static_text {
-				title = "Paste file names (one per line, with or without folder/extension), and/or use a folder of exported photos.",
-				width_in_chars = 70, height_in_lines = 2,
+				title = "Type or paste file names or parts of names. Separate them with ; or , (Enter starts the search)\n"
+					.. "or paste a list with one name per line.   Example:  R6__3813; IMG_1234; DSC_0042",
+				width_in_chars = 80, height_in_lines = 2,
 			},
 			f:edit_field {
-				value = bind 'names', height_in_lines = 8, width_in_chars = 70,
+				value = bind 'names', height_in_lines = 6, width_in_chars = 80,
 				immediate = true,
 			},
 			f:row {
-				f:checkbox { title = "Use all files in this folder:", value = bind 'useFolder' },
-				f:edit_field { value = bind 'folder', width_in_chars = 36, enabled = bind 'useFolder' },
+				f:checkbox { title = "Also use the names of all files in this folder (e.g. old exports):", value = bind 'useFolder' },
+			},
+			f:row {
+				f:spacer { width = 20 },
+				f:edit_field { value = bind 'folder', width_in_chars = 50, enabled = bind 'useFolder' },
 				f:push_button {
 					title = "Browse...",
 					enabled = bind 'useFolder',
 					action = function()
-						local r = LrDialogs.runOpenPanel {
-							title = "Choose the folder with exported (selected) photos",
-							canChooseFiles = false,
-							canChooseDirectories = true,
-							allowsMultipleSelection = false,
-						}
-						if r and r[1] then p.folder = r[1] end
+						local r = chooseFolder("Choose the folder with exported (selected) photos")
+						if r then p.folder = r end
 					end,
 				},
 			},
-			f:checkbox { title = "Include subfolders", value = bind 'recursive', enabled = bind 'useFolder' },
-			f:checkbox {
-				title = "Skip catalog photos located inside that folder (in case you also imported the exports)",
-				value = bind 'excludeFolder', enabled = bind 'useFolder',
+			f:row {
+				f:spacer { width = 20 },
+				f:column {
+					f:checkbox { title = "Include subfolders", value = bind 'recursive', enabled = bind 'useFolder' },
+					f:checkbox {
+						title = "Don't mark the files in this folder themselves (in case you also imported the exports)",
+						value = bind 'excludeFolder', enabled = bind 'useFolder',
+					},
+				},
 			},
+		},
+
+		f:group_box {
+			title = "2. Where and how to look?",
+			fill_horizontal = 1,
+			f:checkbox {
+				title = "Only search catalog photos inside this folder (and its subfolders):",
+				value = bind 'useScope',
+			},
+			f:row {
+				f:spacer { width = 20 },
+				f:edit_field { value = bind 'scopeFolder', width_in_chars = 50, enabled = bind 'useScope' },
+				f:push_button {
+					title = "Browse...",
+					enabled = bind 'useScope',
+					action = function()
+						local r = chooseFolder("Only search catalog photos inside this folder")
+						if r then p.scopeFolder = r end
+					end,
+				},
+			},
+			f:static_text { title = "Not ticked = search the whole catalog." },
 			f:checkbox {
 				title = "If no exact match: also try without endings like -Edit, -2, (1), - copy",
 				value = bind 'loose',
@@ -209,7 +251,7 @@ local function showDialog(context)
 		},
 
 		f:group_box {
-			title = "2. What should happen to the photos that are found?",
+			title = "3. What should happen to the photos that are found?",
 			fill_horizontal = 1,
 			f:row {
 				f:checkbox { title = "Star rating:", value = bind 'doRating', width = LrView.share 'lbl' },
@@ -246,7 +288,7 @@ local function showDialog(context)
 		},
 
 		f:group_box {
-			title = "3. Options",
+			title = "4. Options",
 			fill_horizontal = 1,
 			f:row {
 				f:static_text { title = "If one name matches several photos:" },
@@ -279,7 +321,7 @@ local function showDialog(context)
 	local s = {}
 	for _, k in ipairs(SAVED_KEYS) do
 		s[k] = p[k]
-		prefs[k] = p[k]
+		prefs[PREF_NAME[k] or k] = p[k]
 	end
 	s.names = p.names or ""
 	return s
@@ -299,7 +341,8 @@ local function collectInputs(s)
 		end
 	end
 
-	for line in s.names:gmatch("[^\r\n]+") do
+	-- separators: new line, ; , and tab
+	for line in s.names:gmatch("[^\r\n;,\t]+") do
 		if trim(line) ~= "" then add(line) end
 	end
 
@@ -341,7 +384,7 @@ local function run(context)
 	if not s then return end
 
 	if not (s.doRating or s.doColor or s.doPick or s.doKeyword or s.doCollection) then
-		LrDialogs.message("Nothing to do", "Tick at least one action in section 2.", "info")
+		LrDialogs.message("Nothing to do", "Tick at least one action in section 3.", "info")
 		return
 	end
 	if s.doKeyword and trim(s.keyword) == "" then
@@ -351,9 +394,18 @@ local function run(context)
 		LrDialogs.message("Collection name is empty", "Please type a collection name.", "warning"); return
 	end
 
+	local scope = nil
+	if s.useScope then
+		if trim(s.scopeFolder or "") == "" then
+			LrDialogs.message("No search folder", "Choose the folder to search in (section 2), or untick that option.", "warning")
+			return
+		end
+		scope = normPath(trim(s.scopeFolder)) .. "/"
+	end
+
 	local inputs = collectInputs(s)
 	if #inputs == 0 then
-		LrDialogs.message("No file names", "Paste some file names or choose a folder that contains files.", "warning")
+		LrDialogs.message("No file names", "Type some file names or choose a folder that contains files.", "warning")
 		return
 	end
 
@@ -371,7 +423,9 @@ local function run(context)
 		local m = meta[photo]
 		if m and m.path and not m.isVirtualCopy then
 			local np = normPath(m.path)
-			if not (exclude and np:sub(1, #exclude) == exclude) then
+			local outsideScope = scope and np:sub(1, #scope) ~= scope
+			local excluded = exclude and np:sub(1, #exclude) == exclude
+			if not outsideScope and not excluded then
 				local k = strictKey(LrPathUtils.leafName(m.path))
 				local bucket = index[k]
 				if not bucket then bucket = {}; index[k] = bucket end
@@ -495,6 +549,7 @@ local function run(context)
 	-- 4. Report ---------------------------------------------------------
 	local r = {}
 	r[#r + 1] = s.dryRun and "TEST RUN - nothing was changed." or "Done."
+	r[#r + 1] = "Searched in:                   " .. (s.useScope and trim(s.scopeFolder) or "whole catalog")
 	r[#r + 1] = ""
 	r[#r + 1] = "File names checked:            " .. #inputs
 	r[#r + 1] = "Found exactly:                 " .. exactCount
@@ -532,6 +587,21 @@ local function run(context)
 	local text = table.concat(r, "\n")
 	local reportFile = writeReport(text)
 
+	-- Show the report in a scrollable window. Very long reports are cut
+	-- off on screen; the full text is always in the report file.
+	local MAX_SHOWN, WRAP = 2000, 120
+	local shown, lineCount = {}, 0
+	for i, line in ipairs(r) do
+		if i > MAX_SHOWN then
+			shown[#shown + 1] = ""
+			shown[#shown + 1] = "... " .. (#r - MAX_SHOWN) .. " more lines - see the report file."
+			lineCount = lineCount + 2
+			break
+		end
+		shown[#shown + 1] = line
+		lineCount = lineCount + math.max(1, math.ceil(#line / WRAP))
+	end
+
 	local f = LrView.osFactory()
 	LrDialogs.presentModalDialog {
 		title = "Mark photos by filename - result",
@@ -540,7 +610,18 @@ local function run(context)
 			f:static_text {
 				title = reportFile and ("Full report saved to: " .. reportFile) or "Report:",
 			},
-			f:edit_field { value = text, height_in_lines = 22, width_in_chars = 90 },
+			f:scrolled_view {
+				width = 950,
+				height = 500,
+				horizontal_scroller = false,
+				vertical_scroller = true,
+				f:static_text {
+					title = table.concat(shown, "\n"),
+					selectable = true,
+					width_in_chars = WRAP,
+					height_in_lines = lineCount + 1,
+				},
+			},
 		},
 		cancelVerb = "< exclude >",
 		actionVerb = "Close",

@@ -14,9 +14,10 @@ It's useful when old selections (for example from ACDSee) only survive as export
 
 1. Back up your catalog first.
 2. In the Library module: **Library › Plug-in Extras › Mark photos by filename…**
-3. Paste file names (one per line) and/or choose a folder of exported photos.
-4. Choose the actions: stars, color, Pick, keyword or collection.
-5. Leave **Test run** ticked the first time, read the report, then run it again for real.
+3. Type file names or parts of names, separated by `;` or `,` (Enter starts the search), or paste a list with one name per line. You can also use all file names in a folder of exported photos.
+4. Optionally limit the search to one folder of your catalog (section 2). Otherwise the whole catalog is searched.
+5. Choose the actions: stars, color, Pick, keyword or collection.
+6. Leave **Test run** ticked the first time, read the report, then run it again for real.
 
 ## How matching works
 

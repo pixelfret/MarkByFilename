@@ -12,7 +12,9 @@ USE
    or simply copy your .lrcat file while Lightroom is closed).
 2. Go to the Library module.
 3. Library menu > Plug-in Extras > Mark photos by filename...
-4. Paste file names and/or pick a folder with your old exports.
+4. Type names or parts of names separated by ; or , (Enter starts the search),
+   or paste a list (one per line), and/or pick a folder with your old exports.
+   Optionally: only search inside one catalog folder (section 2).
 5. Choose what to do (stars, color, Pick, keyword, collection).
 6. Leave "TEST RUN" ticked the first time and click Start.
    Read the report. If it looks right, run again with TEST RUN off.
